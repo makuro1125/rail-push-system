@@ -1,4 +1,4 @@
-/ server.js - 支援雲端部署與 Mac 中文資料夾自動修復
+// server.js
 const express = require('express');
 const webpush = require('web-push');
 const cron = require('node-cron');
@@ -9,25 +9,19 @@ const fs = require('fs');
 const app = express();
 app.use(bodyParser.json());
 
-// 自動搜尋靜態檔案目錄 (同時相容 Mac 中文檔名 "民眾" 與英文 "public")
-const possibleFolders = ['public', '民眾', '民众'];
+// 智慧尋找前端網頁資料夾 (相容 public, 民眾 等各種資料夾名稱)
 let staticDir = path.join(__dirname, 'public');
-
-for (const folder of possibleFolders) {
-  const dirPath = path.join(__dirname, folder);
-  if (fs.existsSync(dirPath)) {
-    staticDir = dirPath;
-    console.log(`📂 已找到靜態檔案目錄：${folder}`);
-    app.use(express.static(dirPath));
-    break;
-  }
+if (!fs.existsSync(staticDir) && fs.existsSync(path.join(__dirname, '民眾'))) {
+  staticDir = path.join(__dirname, '民眾');
 }
-app.use(express.static(__dirname));
+app.use(express.static(staticDir));
 
-// 自動生成符合規範的 VAPID 推播金鑰
+// 自動生成符合規範的 VAPID 金鑰
 const vapidKeys = webpush.generateVAPIDKeys();
 const publicVapidKey = vapidKeys.publicKey;
 const privateVapidKey = vapidKeys.privateKey;
+
+console.log('🔑 已成功自動生成合格的 VAPID 推播金鑰！');
 
 webpush.setVapidDetails(
   'mailto:admin@rail-monitor.tw',
@@ -37,34 +31,40 @@ webpush.setVapidDetails(
 
 let subscriptions = [];
 
-// 1. 接收前端訂閱請求 API
+// 1. Render 專用健康檢查路由 (解決 Timed Out 關鍵)
+app.get('/health', (req, res) => {
+  res.status(200).send('OK');
+});
+
+// 2. 首頁網頁相容路由
+app.get('/', (req, res) => {
+  const possiblePaths = [
+    path.join(staticDir, 'index.html'),
+    path.join(__dirname, 'public', 'index.html'),
+    path.join(__dirname, '民眾', 'index.html'),
+    path.join(__dirname, 'index.html')
+  ];
+  for (const filePath of possiblePaths) {
+    if (fs.existsSync(filePath)) {
+      return res.sendFile(filePath);
+    }
+  }
+  res.send('<h1>全台軌道事故監控系統運作中</h1>');
+});
+
+// 3. 接收前端訂閱請求 API
 app.post('/subscribe', (req, res) => {
   const subscription = req.body;
   subscriptions.push(subscription);
   res.status(201).json({ status: 'success', message: '已成功訂閱離線事故告警！' });
 });
 
-// 2. VAPID 公鑰提供給前端
+// 4. VAPID 公鑰提供給前端
 app.get('/vapid-public-key', (req, res) => {
   res.json({ publicKey: publicVapidKey });
 });
 
-// 3. 首頁萬用路由 (自動對應 index.html，防 404/Not Found)
-app.get('/', (req, res) => {
-  for (const folder of possibleFolders) {
-    const indexPath = path.join(__dirname, folder, 'index.html');
-    if (fs.existsSync(indexPath)) {
-      return res.sendFile(indexPath);
-    }
-  }
-  const rootIndex = path.join(__dirname, 'index.html');
-  if (fs.existsSync(rootIndex)) {
-    return res.sendFile(rootIndex);
-  }
-  res.status(404).send('index.html not found');
-});
-
-// 4. 定時任務：每小時自動執行 (Cron 語法: 0 * * * *)
+// 5. 定時任務：每小時自動執行 (Cron 語法: 0 * * * *)
 cron.schedule('0 * * * *', async () => {
   console.log('⏰ [Cron] 開始每小時全台軌道事故數據輪詢...');
 
@@ -80,7 +80,7 @@ cron.schedule('0 * * * *', async () => {
 
     subscriptions.forEach(sub => {
       webpush.sendNotification(sub, payload).catch(err => {
-        console.error('推播發送失敗:', err);
+        console.error('推播發送失敗或訂閱過期:', err);
       });
     });
   }
@@ -91,4 +91,10 @@ async function checkLatestRailIncidents() {
     system: "台灣鐵路",
     time: "08:44",
     eventTitle: "枋山＝枋野段遭土石流淹沒軌道 搶修中",
-    sourceDetail:
+    sourceDetail: "東台灣新聞網 / FB 事故通報台"
+  };
+}
+
+// 正確監聽 0.0.0.0 IP 介面 (雲端環境必備)
+const PORT = process.env.PORT || 10000;
+app.listen(PORT, '0.0
