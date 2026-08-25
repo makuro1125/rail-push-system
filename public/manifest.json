@@ -1,0 +1,15 @@
+{
+"name": "全台軌道事故即時監控",
+"short_name": "軌道輿情",
+"start_url": "/",
+"display": "standalone",
+"background_color": "#0f172a",
+"theme_color": "#0f172a",
+"icons": [
+{
+"src": "https://cdn-icons-png.flaticon.com/512/3448/3448609.png",
+"sizes": "512x512",
+"type": "image/png"
+}
+]
+}
