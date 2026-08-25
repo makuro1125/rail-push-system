@@ -1,4 +1,3 @@
-// server.js
 const express = require('express');
 const webpush = require('web-push');
 const cron = require('node-cron');
@@ -9,19 +8,28 @@ const fs = require('fs');
 const app = express();
 app.use(bodyParser.json());
 
-// 智慧尋找前端網頁資料夾 (相容 public, 民眾 等各種資料夾名稱)
-let staticDir = path.join(__dirname, 'public');
-if (!fs.existsSync(staticDir) && fs.existsSync(path.join(__dirname, '民眾'))) {
-  staticDir = path.join(__dirname, '民眾');
+// 自動搜尋 public 資料夾或 Mac 中文「民眾」資料夾
+const possiblePublicPaths = [
+  path.join(__dirname, 'public'),
+  path.join(__dirname, '民眾'),
+  path.join(__dirname, '民衆')
+];
+
+let publicDir = path.join(__dirname, 'public');
+for (const p of possiblePublicPaths) {
+  if (fs.existsSync(p)) {
+    publicDir = p;
+    break;
+  }
 }
-app.use(express.static(staticDir));
+
+console.log('📁 靜態檔案資料夾路徑:', publicDir);
+app.use(express.static(publicDir));
 
 // 自動生成符合規範的 VAPID 金鑰
 const vapidKeys = webpush.generateVAPIDKeys();
 const publicVapidKey = vapidKeys.publicKey;
 const privateVapidKey = vapidKeys.privateKey;
-
-console.log('🔑 已成功自動生成合格的 VAPID 推播金鑰！');
 
 webpush.setVapidDetails(
   'mailto:admin@rail-monitor.tw',
@@ -31,40 +39,38 @@ webpush.setVapidDetails(
 
 let subscriptions = [];
 
-// 1. Render 專用健康檢查路由 (解決 Timed Out 關鍵)
+// 健康檢查 API (供 Render 驗證線路上線狀態)
 app.get('/health', (req, res) => {
   res.status(200).send('OK');
 });
 
-// 2. 首頁網頁相容路由
+// 首頁網址路由處理
 app.get('/', (req, res) => {
-  const possiblePaths = [
-    path.join(staticDir, 'index.html'),
-    path.join(__dirname, 'public', 'index.html'),
-    path.join(__dirname, '民眾', 'index.html'),
-    path.join(__dirname, 'index.html')
-  ];
-  for (const filePath of possiblePaths) {
-    if (fs.existsSync(filePath)) {
-      return res.sendFile(filePath);
-    }
+  const indexPath = path.join(publicDir, 'index.html');
+  if (fs.existsSync(indexPath)) {
+    res.sendFile(indexPath);
+  } else {
+    res.send('<h1>全台軌道事故即時監控伺服器已啟動</h1><p>請確認 public/index.html 是否已上傳。</p>');
   }
-  res.send('<h1>全台軌道事故監控系統運作中</h1>');
 });
 
-// 3. 接收前端訂閱請求 API
+// 1. 接收前端訂閱請求 API
 app.post('/subscribe', (req, res) => {
   const subscription = req.body;
-  subscriptions.push(subscription);
-  res.status(201).json({ status: 'success', message: '已成功訂閱離線事故告警！' });
+  if (subscription && subscription.endpoint) {
+    subscriptions.push(subscription);
+    res.status(201).json({ status: 'success', message: '已成功訂閱離線事故告警！' });
+  } else {
+    res.status(400).json({ status: 'error', message: '無效的訂閱資料' });
+  }
 });
 
-// 4. VAPID 公鑰提供給前端
+// 2. VAPID 公鑰提供給前端 API
 app.get('/vapid-public-key', (req, res) => {
   res.json({ publicKey: publicVapidKey });
 });
 
-// 5. 定時任務：每小時自動執行 (Cron 語法: 0 * * * *)
+// 3. 定時任務：每小時自動執行 (Cron 語法: 0 * * * *)
 cron.schedule('0 * * * *', async () => {
   console.log('⏰ [Cron] 開始每小時全台軌道事故數據輪詢...');
 
@@ -78,6 +84,7 @@ cron.schedule('0 * * * *', async () => {
       url: '/'
     });
 
+    // 廣播給所有訂閱者 (即使對方瀏覽器已關閉)
     subscriptions.forEach(sub => {
       webpush.sendNotification(sub, payload).catch(err => {
         console.error('推播發送失敗或訂閱過期:', err);
@@ -95,6 +102,7 @@ async function checkLatestRailIncidents() {
   };
 }
 
-// 正確監聽 0.0.0.0 IP 介面 (雲端環境必備)
-const PORT = process.env.PORT || 10000;
-app.listen(PORT, '0.0
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log(`🚀 軌道輿情推播伺服器已啟動，監聽 Port ${PORT}`);
+});
